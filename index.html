@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TL お小遣い帳</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns"></script>
+    <style>
+        body {
+            background-color: #f8fafc;
+            font-family: 'Helvetica Neue', Arial, 'Hiragino Kaku Gothic ProN', 'Hiragino Sans', Meiryo, sans-serif;
+            color: #334155;
+        }
+        .card {
+            background: white;
+            border-radius: 1.5rem;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.05), 0 4px 6px -2px rgba(0, 0, 0, 0.025);
+            transition: transform 0.2s;
+        }
+        .zero-count { background-color: #fef2f2; color: #ef4444; border: 1px solid #fee2e2; }
+        .has-count { background-color: #f0fdf4; color: #15803d; border: 1px solid #dcfce7; }
+        .history-item:hover { background-color: #f1f5f9; }
+        
+        /* グラフエリアの高さ調整 */
+        .chart-container {
+            position: relative;
+            height: 300px;
+            width: 100%;
+        }
+
+        #loadingOverlay {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(255, 255, 255, 0.95);
+            display: flex; flex-direction: column; justify-content: center; align-items: center;
+            z-index: 1000;
+        }
+        .spinner {
+            border: 4px solid rgba(0, 0, 0, 0.1); width: 40px; height: 40px;
+            border-radius: 50%; border-left-color: #6366f1;
+            animation: spin 1s linear infinite; margin-bottom: 1rem;
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body class="p-4 md:p-8">
+    <div id="loadingOverlay">
+        <div class="spinner"></div>
+        <div id="loadingText" class="text-indigo-600 font-bold text-lg">データを読み込んでいます...</div>
+    </div>
+
+    <div class="max-w-7xl mx-auto">
+        <!-- Header -->
+        <div class="flex justify-between items-end mb-8 border-b pb-4">
+            <div>
+                <h1 class="text-3xl font-extrabold text-slate-800 tracking-tight">TL お小遣い帳</h1>
+                <p class="text-slate-500 text-sm mt-1">チームの予算と支出をスマートに管理</p>
+            </div>
+            <button onclick="toggleSettings()" class="p-2 rounded-full hover:bg-slate-200 transition text-slate-500">
+                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2a2 2 0 0 1-2 2a2 2 0 0 0-2 2a2 2 0 0 1-2 2a2 2 0 0 0-2 2v.44a2 2 0 0 0 2 2a2 2 0 0 1 2 2a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2a2 2 0 0 1 2-2a2 2 0 0 0 2-2a2 2 0 0 1 2-2a2 2 0 0 0 2-2v-.44a2 2 0 0 0-2-2a2 2 0 0 1-2-2a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+        </div>
+
+        <!-- Settings Modal -->
+        <div id="settingsModal" class="hidden fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
+            <div class="bg-white rounded-3xl p-8 w-full max-w-lg shadow-2xl">
+                <div class="flex justify-between items-center mb-6">
+                    <h2 class="text-2xl font-bold text-slate-800">メンバーリスト設定</h2>
+                    <button onclick="toggleSettings()" class="text-slate-400 hover:text-slate-700 text-2xl">&times;</button>
+                </div>
+                <p class="text-sm text-slate-500 mb-2">1行に1名ずつ入力してください。</p>
+                <textarea id="memberInputList" class="w-full h-64 p-4 border border-slate-200 rounded-xl font-mono text-sm bg-slate-50 focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none resize-none mb-6"></textarea>
+                <div class="flex gap-3">
+                    <button onclick="saveMembers()" class="flex-grow bg-indigo-600 text-white py-3 rounded-xl font-bold hover:bg-indigo-700 transition shadow-lg shadow-indigo-200">保存して更新</button>
+                    <button onclick="toggleSettings()" class="px-6 py-3 rounded-xl font-bold border border-slate-200 text-slate-600 hover:bg-slate-50 transition">キャンセル</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Dashboard Grid -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
+            <!-- Balance Card -->
+            <div class="lg:col-span-2 card p-8 bg-gradient-to-br from-indigo-600 to-violet-600 text-white relative overflow-hidden flex flex-col justify-between min-h-[200px]">
+                <div class="relative z-10">
+                    <div class="flex items-center gap-2 mb-2 opacity-90">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/></svg>
+                        <span class="text-sm font-bold tracking-wide">現在の予算残高</span>
+                    </div>
+                    <div id="totalBalance" class="text-6xl font-extrabold tracking-tight">¥--</div>
+                </div>
+                <div class="relative z-10 mt-6 flex items-center gap-3">
+                    <div class="flex items-center gap-1.5 bg-white/20 px-3 py-1 rounded-full backdrop-blur-sm">
+                        <span id="syncStatusIndicator" class="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.6)]"></span>
+                        <span id="syncStatus" class="text-xs font-bold">同期中</span>
+                    </div>
+                    <div class="text-xs opacity-70">最終更新: リアルタイム</div>
+                </div>
+                
+                <!-- Decorative BG -->
+                <div class="absolute right-0 top-0 opacity-10 transform translate-x-10 -translate-y-10">
+                    <svg width="240" height="240" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>
+                </div>
+            </div>
+
+            <!-- Stats Summary -->
+            <div class="card p-8 flex flex-col justify-center items-center bg-white border border-slate-100">
+                <div class="w-16 h-16 rounded-full bg-orange-100 flex items-center justify-center mb-4 text-orange-500">
+                    <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" x2="19" y1="8" y2="14"/><line x1="22" x2="16" y1="11" y2="11"/></svg>
+                </div>
+                <div class="text-sm font-bold text-slate-400 uppercase tracking-wider mb-1">未利用メンバー</div>
+                <div class="flex items-baseline gap-1">
+                    <div id="zeroCountDisplay" class="text-5xl font-black text-slate-800">--</div>
+                    <div class="text-lg text-slate-400 font-bold">人</div>
+                </div>
+                <div class="text-xs text-slate-400 mt-2 font-medium bg-slate-100 px-3 py-1 rounded-full" id="totalMemberCountDisplay">全 -- 名中</div>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 xl:grid-cols-12 gap-8">
+            <!-- Left Column: Input & Chart -->
+            <div class="xl:col-span-7 space-y-8">
+                
+                <!-- Chart Section -->
+                <div class="card p-6 border border-slate-100">
+                    <div class="flex justify-between items-center mb-6">
+                        <h2 class="text-lg font-bold text-slate-700 flex items-center gap-2">
+                            <span class="w-1 h-6 bg-indigo-500 rounded-full"></span>
+                            予算消化状況
+                        </h2>
+                        <span class="text-xs font-bold text-indigo-600 bg-indigo-50 px-2 py-1 rounded">上限 ¥22,500</span>
+                    </div>
+                    <div class="chart-container">
+                        <canvas id="historyChart"></canvas>
+                    </div>
+                </div>
+
+                <!-- Input Form -->
+                <div class="card p-8 border-2 border-indigo-100 bg-indigo-50/30">
+                    <h2 class="text-xl font-bold text-slate-800 mb-6 flex items-center gap-2">
+                        <div class="bg-indigo-600 text-white p-1.5 rounded-lg">
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+                        </div>
+                        利用記録を追加
+                    </h2>
+                    
+                    <div class="space-y-5">
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-5">
+                            <div>
+                                <label class="block text-xs font-bold text-slate-500 uppercase mb-2">メンバー</label>
+                                <div class="relative">
+                                    <select id="memberSelect" class="w-full p-4 pl-4 pr-10 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none bg-white appearance-none text-slate-700 font-bold cursor-pointer transition shadow-sm hover:border-indigo-300"></select>
+                                    <div class="pointer-events-none absolute inset-y-0 right-0 flex items-center px-4 text-slate-500">
+                                        <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
+                                    </div>
+                                </div>
+                            </div>
+                            <div>
+                                <label class="block text-xs font-bold text-slate-500 uppercase mb-2">金額 (¥)</label>
+                                <div class="flex gap-2">
+                                    <div class="relative w-1/2">
+                                        <select id="amountPreset" class="w-full p-4 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none bg-white appearance-none text-slate-700 font-bold cursor-pointer shadow-sm hover:border-indigo-300" onchange="syncAmount()">
+                                            <option value="">手入力</option>
+                                            <option value="100">¥100</option>
+                                            <option value="110">¥110</option>
+                                            <option value="120">¥120</option>
+                                            <option value="130">¥130</option>
+                                            <option value="140">¥140</option>
+                                            <option value="150">¥150</option>
+                                            <option value="160">¥160</option>
+                                            <option value="200">¥200</option>
+                                        </select>
+                                    </div>
+                                    <input type="number" id="amountInput" class="w-1/2 p-4 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none bg-white font-bold text-slate-700 shadow-sm placeholder-slate-300" placeholder="0">
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <div>
+                            <label class="block text-xs font-bold text-slate-500 uppercase mb-2">備考</label>
+                            <input type="text" id="usageNote" maxlength="30" class="w-full p-4 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none bg-white text-slate-700 shadow-sm placeholder-slate-300" placeholder="例: ジュース、お菓子など">
+                        </div>
+
+                        <button id="saveBtn" onclick="addEntry()" class="w-full bg-indigo-600 text-white py-4 rounded-xl font-bold hover:bg-indigo-700 hover:shadow-lg hover:-translate-y-0.5 transition active:scale-[0.98] disabled:bg-slate-300 disabled:shadow-none disabled:translate-y-0 disabled:cursor-not-allowed flex items-center justify-center gap-2 text-lg mt-2">
+                            <span>保存する</span>
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Member Stats -->
+                <div class="card p-6 border border-slate-100">
+                    <h2 class="text-lg font-bold text-slate-700 mb-4 flex items-center gap-2">
+                        <span class="w-1 h-6 bg-emerald-500 rounded-full"></span>
+                        利用状況一覧
+                    </h2>
+                    <div id="memberList" class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                        <!-- JS Generated -->
+                    </div>
+                </div>
+            </div>
+
+            <!-- Right Column: History -->
+            <div class="xl:col-span-5">
+                <div class="card p-0 h-full flex flex-col min-h-[600px] border border-slate-100 overflow-hidden">
+                    <div class="p-6 border-b border-slate-100 bg-slate-50/50 flex justify-between items-center sticky top-0 backdrop-blur-md z-10">
+                        <h2 class="text-lg font-bold text-slate-700">最新の履歴</h2>
+                        <button onclick="downloadCSV()" class="text-xs bg-white hover:bg-slate-50 text-slate-600 px-3 py-2 rounded-lg border border-slate-200 font-bold flex items-center gap-2 transition shadow-sm">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                            CSV出力
+                        </button>
+                    </div>
+                    <div id="historyList" class="flex-grow overflow-y-auto p-2 space-y-1 bg-slate-50/30">
+                        <div class="p-8 text-center">
+                            <div class="spinner mx-auto"></div>
+                            <p class="text-slate-400 text-sm">履歴を読み込み中...</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, onSnapshot, collection, serverTimestamp, runTransaction, getDoc, setDoc, updateDoc, addDoc, getDocs } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        const firebaseConfig = JSON.parse(__firebase_config);
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'team4-pocket-money-v2';
+        
+        // 予算設定：22,500円
+        const INITIAL_BUDGET = 22500; 
+        
+        // 過去履歴合計：2,600円
+        const PAST_USAGE = 2600;
+
+        let memberNames = [];
+        let state = { balance: INITIAL_BUDGET - PAST_USAGE, history: [] };
+        let currentUser = null;
+        let historyChart = null;
+
+        const initAuth = async () => {
+            if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                await signInWithCustomToken(auth, __initial_auth_token);
+            } else {
+                await signInAnonymously(auth);
+            }
+        };
+
+        onAuthStateChanged(auth, async (user) => {
+            if (user) {
+                currentUser = user;
+                await ensureConfigExists();
+                await syncImageHistory(); 
+                startSync();
+                setTimeout(() => {
+                    const overlay = document.getElementById('loadingOverlay');
+                    if (overlay) overlay.style.display = 'none';
+                }, 500);
+            }
+        });
+
+        const getBudgetDocRef = () => doc(db, 'artifacts', appId, 'public', 'data', 'stats', 'budget');
+        const getConfigDocRef = () => doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'config');
+        const getHistoryColRef = () => collection(db, 'artifacts', appId, 'public', 'data', 'history');
+
+        async function syncImageHistory() {
+            const currentHistoryRef = getHistoryColRef();
+            const snap = await getDocs(currentHistoryRef);
+            
+            if (snap.size >= 17) return;
+
+            // 履歴データ
+            const imageHistory = [
+                { name: "福井 康聖", amount: 140, ts: "2026-01-29T10:04:00" },
+                { name: "高原 伸平", amount: 130, ts: "2026-01-29T10:02:00" },
+                { name: "望月 健太", amount: 170, ts: "2026-01-29T10:02:00" },
+                { name: "桑原 挙有", amount: 170, ts: "2026-01-29T10:02:00" },
+                { name: "赤尾 慧", amount: 130, ts: "2026-01-29T10:02:00" },
+                { name: "趙 天波", amount: 140, ts: "2026-01-29T10:01:00" },
+                { name: "桑原 大樹", amount: 190, ts: "2026-01-29T10:01:00" },
+                { name: "村松 祐輔", amount: 190, ts: "2026-01-29T10:01:00" },
+                { name: "坂本 隆三", amount: 150, ts: "2026-01-29T10:01:00" },
+                { name: "宮本 和樹", amount: 130, ts: "2026-01-29T10:01:00" },
+                { name: "松本 航太", amount: 200, ts: "2026-01-29T09:59:00" },
+                { name: "小笠 紘太郎", amount: 200, ts: "2026-01-29T09:59:00" },
+                { name: "大中 伸一", amount: 140, ts: "2026-01-29T09:59:00" },
+                { name: "野澤 翔吾", amount: 120, ts: "2026-01-29T09:59:00" },
+                { name: "岡田 安正", amount: 160, ts: "2026-01-29T10:00:00" },
+                { name: "野澤 翔吾", amount: 120, ts: "2026-01-28T06:48:00" },
+                { name: "永澤 惇一", amount: 120, ts: "2026-01-28T06:48:00" }
+            ];
+
+            for (const item of imageHistory) {
+                await addDoc(currentHistoryRef, {
+                    name: item.name,
+                    amount: item.amount,
+                    note: "記録",
+                    timestamp: new Date(item.ts),
+                    isInitialImport: true
+                });
+            }
+            // 正しい残高をセット
+            await updateDoc(getBudgetDocRef(), { balance: INITIAL_BUDGET - PAST_USAGE });
+        }
+
+        async function ensureConfigExists() {
+            const budgetRef = getBudgetDocRef();
+            const bSnap = await getDoc(budgetRef);
+            if (!bSnap.exists()) await setDoc(budgetRef, { balance: INITIAL_BUDGET });
+
+            const configRef = getConfigDocRef();
+            const cSnap = await getDoc(configRef);
+            const defaultMembers = ["佐々木 正人", "新井 仁", "高原 伸平", "大中 伸一", "小田 幸治", "岡田 安正", "桑原 大樹", "坂本 隆三", "宮本 和樹", "村松 祐輔", "永澤 惇一", "赤尾 慧", "桑原 挙有", "前田 和寿", "趙 天波", "望月 健太", "小笠 紘太郎", "松本 航太", "渋谷 大樹", "野澤 翔吾", "福井 康聖", "塚本 真由美"];
+            
+            if (!cSnap.exists()) {
+                await setDoc(configRef, { members: defaultMembers });
+            } else {
+                const existing = cSnap.data().members || [];
+                const merged = Array.from(new Set([...existing, ...defaultMembers]));
+                if (merged.length !== existing.length) {
+                    await updateDoc(configRef, { members: merged });
+                }
+            }
+        }
+
+        function startSync() {
+            if (!currentUser) return;
+
+            onSnapshot(getConfigDocRef(), (snapshot) => {
+                if (snapshot.exists()) {
+                    memberNames = snapshot.data().members || [];
+                    updateMemberControls();
+                    updateUI();
+                }
+            });
+
+            onSnapshot(getBudgetDocRef(), (snapshot) => {
+                if (snapshot.exists()) {
+                    state.balance = snapshot.data().balance;
+                    updateUI();
+                }
+            });
+
+            onSnapshot(getHistoryColRef(), (snapshot) => {
+                state.history = snapshot.docs
+                    .map(d => ({ id: d.id, ...d.data() }))
+                    .filter(item => item.isDeleted !== true)
+                    .sort((a, b) => {
+                        const ta = a.timestamp?.toMillis ? a.timestamp.toMillis() : (a.timestamp ? new Date(a.timestamp).getTime() : 0);
+                        const tb = b.timestamp?.toMillis ? b.timestamp.toMillis() : (b.timestamp ? new Date(b.timestamp).getTime() : 0);
+                        return tb - ta;
+                    });
+                updateUI();
+                updateChart();
+            });
+        }
+
+        function updateMemberControls() {
+            const select = document.getElementById('memberSelect');
+            const listInput = document.getElementById('memberInputList');
+            const totalDisplay = document.getElementById('totalMemberCountDisplay');
+            if (!select || !listInput || !totalDisplay) return;
+
+            const currentVal = select.value;
+            select.innerHTML = '';
+            [...memberNames].sort((a,b) => a.localeCompare(b, 'ja')).forEach(n => {
+                const opt = document.createElement('option');
+                opt.value = n; opt.textContent = n;
+                select.appendChild(opt);
+            });
+            if (currentVal) select.value = currentVal;
+            listInput.value = memberNames.join('\n');
+            totalDisplay.innerText = `全 ${memberNames.length} 名中`;
+        }
+
+        function updateUI() {
+            const balanceEl = document.getElementById('totalBalance');
+            const zeroDisplay = document.getElementById('zeroCountDisplay');
+            const memberListEl = document.getElementById('memberList');
+            const historyListEl = document.getElementById('historyList');
+
+            if (balanceEl) balanceEl.innerText = `¥${state.balance.toLocaleString()}`;
+
+            let stats = {};
+            memberNames.forEach(n => stats[n] = 0);
+            state.history.forEach(e => { if (stats[e.name] !== undefined) stats[e.name]++; });
+
+            if (memberListEl) {
+                memberListEl.innerHTML = '';
+                let zeroCount = 0;
+                [...memberNames].sort((a,b) => a.localeCompare(b, 'ja')).forEach(n => {
+                    const count = stats[n];
+                    if (count === 0) zeroCount++;
+                    const div = document.createElement('div');
+                    div.className = `px-3 py-2 rounded-lg flex justify-between items-center text-xs font-bold transition-colors duration-200 ${count === 0 ? 'zero-count' : 'has-count'}`;
+                    div.innerHTML = `<span class="truncate pr-1">${n}</span><span class="text-sm">${count}</span>`;
+                    memberListEl.appendChild(div);
+                });
+                if (zeroDisplay) zeroDisplay.innerText = `${zeroCount}`;
+            }
+
+            if (historyListEl) {
+                historyListEl.innerHTML = '';
+                state.history.forEach(e => {
+                    const ts = e.timestamp?.toMillis ? e.timestamp.toMillis() : (e.timestamp ? new Date(e.timestamp).getTime() : new Date().getTime());
+                    const d = new Date(ts).toLocaleString('ja-JP', {month:'numeric', day:'numeric', hour:'numeric', minute:'numeric'});
+                    const item = document.createElement('div');
+                    item.className = 'history-item p-4 border-b border-slate-100 bg-white rounded-xl mb-2 shadow-sm flex justify-between items-center transition-transform hover:-translate-y-0.5 hover:shadow-md';
+                    item.innerHTML = `
+                        <div class="flex flex-col">
+                            <div class="font-bold text-slate-700 flex items-center gap-2">
+                                ${e.name}
+                                <span class="bg-red-50 text-red-600 px-2 py-0.5 rounded text-xs font-black">-¥${(e.amount || 0).toLocaleString()}</span>
+                            </div>
+                            <div class="text-xs text-slate-400 mt-1 flex gap-2">
+                                <span>${d}</span>
+                                <span class="text-slate-300">|</span>
+                                <span>${e.note || '記録'}</span>
+                            </div>
+                        </div>
+                    `;
+                    historyListEl.appendChild(item);
+                });
+            }
+        }
+
+        function updateChart() {
+            const chartCanvas = document.getElementById('historyChart');
+            if (!chartCanvas) return;
+            const ctx = chartCanvas.getContext('2d');
+            
+            const sortedHistory = [...state.history].sort((a, b) => {
+                const ta = a.timestamp?.toMillis ? a.timestamp.toMillis() : (a.timestamp ? new Date(a.timestamp).getTime() : 0);
+                const tb = b.timestamp?.toMillis ? b.timestamp.toMillis() : (b.timestamp ? new Date(b.timestamp).getTime() : 0);
+                return ta - tb;
+            });
+            
+            let cumulative = 0;
+            const data = sortedHistory.map(e => {
+                cumulative += e.amount;
+                const ts = e.timestamp?.toMillis ? e.timestamp.toMillis() : (e.timestamp ? new Date(e.timestamp).getTime() : new Date().getTime());
+                return { x: new Date(ts), y: cumulative };
+            });
+
+            // 予算ライン用のデータポイント
+            let minX = new Date("2026-01-27T00:00:00");
+            if (data.length > 0 && data[0].x < minX) {
+                minX = new Date(data[0].x.getTime() - (24 * 60 * 60 * 1000));
+            }
+            const maxX = new Date();
+
+            if (historyChart) historyChart.destroy();
+            historyChart = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    datasets: [
+                        {
+                            label: '累積支出',
+                            data: data,
+                            borderColor: '#6366f1',
+                            backgroundColor: 'rgba(99, 102, 241, 0.1)',
+                            borderWidth: 3,
+                            fill: true,
+                            tension: 0.3,
+                            pointRadius: 0,
+                            pointHoverRadius: 6,
+                            order: 2
+                        },
+                        {
+                            label: '予算上限 (¥22,500)',
+                            data: [{x: minX, y: INITIAL_BUDGET}, {x: maxX, y: INITIAL_BUDGET}],
+                            borderColor: '#ef4444',
+                            borderWidth: 3,
+                            borderDash: [6, 4],
+                            pointRadius: 0,
+                            fill: false,
+                            order: 1
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    layout: { padding: { top: 10, right: 20, bottom: 0, left: 0 } },
+                    scales: {
+                        x: { 
+                            type: 'time', 
+                            time: { 
+                                unit: 'day', 
+                                displayFormats: { day: 'MM/dd' } // 日付のみ
+                            },
+                            ticks: {
+                                callback: function(value) {
+                                    const date = new Date(value);
+                                    return (date.getMonth() + 1) + '/' + date.getDate();
+                                },
+                                maxRotation: 0,
+                                autoSkip: true,
+                                font: { size: 11 }
+                            },
+                            grid: { display: false }
+                        },
+                        y: { 
+                            beginAtZero: true,
+                            suggestedMax: INITIAL_BUDGET + 2000,
+                            ticks: {
+                                callback: function(value) {
+                                    return '¥' + value.toLocaleString(); // 円マーク付き
+                                },
+                                font: { size: 11, weight: 'bold' },
+                                color: '#64748b'
+                            },
+                            grid: { borderDash: [2, 4], color: '#e2e8f0' }
+                        }
+                    },
+                    plugins: { 
+                        legend: { display: true, position: 'bottom', labels: { usePointStyle: true, boxWidth: 8 } },
+                        tooltip: {
+                            backgroundColor: 'rgba(15, 23, 42, 0.9)',
+                            padding: 12,
+                            cornerRadius: 8,
+                            callbacks: {
+                                title: (items) => {
+                                    const date = new Date(items[0].parsed.x);
+                                    return (date.getMonth() + 1) + '/' + date.getDate() + ' ' + date.getHours() + ':' + date.getMinutes().toString().padStart(2, '0');
+                                },
+                                label: (context) => '累積: ¥' + context.parsed.y.toLocaleString()
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        window.toggleSettings = () => {
+            const modal = document.getElementById('settingsModal');
+            if (modal) modal.classList.toggle('hidden');
+        };
+        
+        window.saveMembers = async () => {
+            const inputEl = document.getElementById('memberInputList');
+            const input = inputEl.value;
+            const newMembers = input.split('\n').map(s => s.trim()).filter(s => s !== '');
+            if (newMembers.length === 0) return alert("1人以上入力してください。");
+            try {
+                await updateDoc(getConfigDocRef(), { members: newMembers });
+                toggleSettings();
+            } catch (e) { alert("保存に失敗しました。"); }
+        };
+
+        window.addEntry = async function() {
+            if (!currentUser) return;
+            const name = document.getElementById('memberSelect')?.value;
+            const amountInput = document.getElementById('amountInput');
+            const amount = parseInt(amountInput?.value);
+            const noteInput = document.getElementById('usageNote');
+            if (!name || isNaN(amount) || amount <= 0) return alert("入力を確認してください。");
+
+            const saveBtn = document.getElementById('saveBtn');
+            saveBtn.disabled = true;
+
+            try {
+                await runTransaction(db, async (transaction) => {
+                    const snap = await transaction.get(getBudgetDocRef());
+                    const current = snap.exists() ? snap.data().balance : INITIAL_BUDGET;
+                    transaction.set(doc(getHistoryColRef()), { name, amount, note: noteInput?.value || "記録", timestamp: serverTimestamp() });
+                    transaction.update(getBudgetDocRef(), { balance: current - amount });
+                });
+                amountInput.value = ''; 
+                noteInput.value = '';
+            } catch (e) { alert('エラーが発生しました。'); } finally { saveBtn.disabled = false; }
+        };
+
+        window.syncAmount = () => {
+            const preset = document.getElementById('amountPreset')?.value;
+            const amountInput = document.getElementById('amountInput');
+            if (preset && amountInput) amountInput.value = preset;
+        };
+
+        window.downloadCSV = () => {
+            let csv = "日時,名前,金額,備考\n";
+            state.history.forEach(e => {
+                const ts = e.timestamp?.toMillis ? e.timestamp.toMillis() : (e.timestamp ? new Date(e.timestamp).getTime() : 0);
+                const d = ts ? new Date(ts).toLocaleString() : '';
+                csv += `"${d}","${e.name}",${e.amount},"${e.note}"\n`;
+            });
+            const blob = new Blob([new Uint8Array([0xEF, 0xBB, 0xBF]), csv], { type: 'text/csv' });
+            const a = document.createElement("a");
+            a.href = URL.createObjectURL(blob);
+            a.download = `お小遣い帳_${new Date().toLocaleDateString()}.csv`;
+            a.click();
+        };
+
+        initAuth();
+    </script>
+</body>
+</html>
